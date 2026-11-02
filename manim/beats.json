@@ -1,0 +1,246 @@
+[
+  {
+    "id": "shelf",
+    "phase": "Opening",
+    "title": "The shelf",
+    "icon": "\uf187",
+    "file": "the shelf directory",
+    "say": "A shelf is only a directory of sealed boxes. Vault one age, vault two age, and a version number. This storage never learns a password.",
+    "lines": [
+      [
+        "",
+        "vault.1.age",
+        false
+      ],
+      [
+        "",
+        "vault.2.age",
+        false
+      ],
+      [
+        "",
+        "version",
+        true
+      ]
+    ],
+    "seconds": 9.851
+  },
+  {
+    "id": "pull",
+    "phase": "Opening",
+    "title": "Pull",
+    "icon": "\uf019",
+    "file": "src/main.rs:151",
+    "say": "Pull copies the newest box onto this laptop. The pull command reads those bytes. It does not open them.",
+    "lines": [
+      [
+        "151",
+        "let Some(rev) = shelf.fetch()? else {",
+        true
+      ],
+      [
+        "155",
+        "memory.check(&shelf_path, rev.version, flags.accept_older)?;",
+        false
+      ],
+      [
+        "156",
+        "open_trust()?.verify_detached(&rev.bytes, &rev.signature)?;",
+        false
+      ],
+      [
+        "160",
+        "memory.note(&shelf_path, rev.version)?;",
+        false
+      ]
+    ],
+    "seconds": 7.332
+  },
+  {
+    "id": "version",
+    "phase": "Opening",
+    "title": "Remembered version",
+    "icon": "\uf1da",
+    "file": "src/highwater.rs:56",
+    "say": "This laptop remembers the highest version it has seen. If the shelf offers an older number, pull stops. The shelf does not hold that record.",
+    "lines": [
+      [
+        "55",
+        "let seen = self.highest(shelf)?;",
+        false
+      ],
+      [
+        "56",
+        "if offered < seen && !accept_older {",
+        true
+      ],
+      [
+        "58",
+        "\"shelf went backwards:",
+        false
+      ],
+      [
+        "",
+        " this machine has seen version {seen}, shelf offered {offered}.\"",
+        false
+      ]
+    ],
+    "seconds": 9.41
+  },
+  {
+    "id": "signature",
+    "phase": "Opening",
+    "title": "Signature",
+    "icon": "\uf5b7",
+    "file": "src/trust.rs:183",
+    "say": "The signature is checked before age runs. Keyhole asks pinned GnuPG, and it accepts the signature only when the fingerprint is one you pinned.",
+    "lines": [
+      [
+        "176",
+        "let Some(fpr) = validsig_fingerprint(&status) else {",
+        false
+      ],
+      [
+        "177",
+        "    return Err(\"signature rejected\".into());",
+        false
+      ],
+      [
+        "183",
+        "if !allowed.iter().any(|item| item.eq_ignore_ascii_case(&fpr)) {",
+        true
+      ],
+      [
+        "185",
+        "    \"signature is from {fpr}, which is not a pinned signer\"",
+        false
+      ]
+    ],
+    "seconds": 9.435
+  },
+  {
+    "id": "stanzas",
+    "phase": "Opening",
+    "title": "Stanzas",
+    "icon": "\uf084",
+    "file": "src/lib.rs:37",
+    "say": "Age does not write the recipient name in the header. Load counts the recipient stanzas. If that count does not match the list inside the vault, load refuses a hidden recipient.",
+    "lines": [
+      [
+        "33",
+        "let stanzas = ageio::x25519_stanza_count(&age_bytes)?;",
+        false
+      ],
+      [
+        "37",
+        "if stanzas != vault.recipients().len() {",
+        true
+      ],
+      [
+        "39",
+        "\"age header has a different number of recipients than the vault lists.\"",
+        false
+      ]
+    ],
+    "seconds": 11.419
+  },
+  {
+    "id": "decrypt",
+    "phase": "Opening",
+    "title": "Decrypt",
+    "icon": "\uf09c",
+    "file": "src/ageio.rs:16",
+    "say": "Only then does pinned age decrypt those same bytes. The identity file must be mode six hundred, and owned by you.",
+    "lines": [
+      [
+        "15",
+        "pub fn decrypt_bytes(identity: &Path, age_bytes: &[u8])",
+        false
+      ],
+      [
+        "",
+        "    -> Result<Vec<u8>, String> {",
+        false
+      ],
+      [
+        "16",
+        "    crate::harden::check_identity(identity)?;",
+        true
+      ]
+    ],
+    "seconds": 8.042
+  },
+  {
+    "id": "screen",
+    "phase": "Opening",
+    "title": "Screen",
+    "icon": "\uf108",
+    "file": "src/reveal.rs:51",
+    "say": "Get shows the secret on the alternate screen. When you press Enter, it hides. A pipe still receives the secret, on purpose.",
+    "lines": [
+      [
+        "45",
+        "let _screen = AltScreen::enter()?;",
+        false
+      ],
+      [
+        "51",
+        "writeln!(out, \"\\nPress Enter to hide.\").map_err(|e| e.to_string())?;",
+        true
+      ]
+    ],
+    "seconds": 8.551
+  },
+  {
+    "id": "write",
+    "phase": "Writing",
+    "title": "Append the version",
+    "icon": "\uf0c7",
+    "file": "src/highwater.rs:46",
+    "say": "A write goes the other way. The server refuses a push without the bearer token. After a good push, the new version is appended. The file is not rewritten, so an append-only flag can protect it.",
+    "lines": [
+      [
+        "44",
+        "    .write(true)",
+        false
+      ],
+      [
+        "45",
+        "    .create(true)",
+        false
+      ],
+      [
+        "46",
+        "    .append(true)",
+        true
+      ],
+      [
+        "47",
+        "    .mode(0o600)",
+        false
+      ]
+    ],
+    "seconds": 12.88
+  },
+  {
+    "id": "later",
+    "phase": "Not built yet",
+    "title": "What comes next",
+    "icon": "\uf254",
+    "file": "not in the binary",
+    "say": "The next program is a daemon that stays unlocked, then locks itself when you are idle. The browser extension comes after that. It may ask for one site, after you confirm.",
+    "lines": [
+      [
+        "",
+        "idle lock in memory",
+        true
+      ],
+      [
+        "",
+        "then one confirmed site",
+        false
+      ]
+    ],
+    "seconds": 11.941
+  }
+]

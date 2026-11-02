@@ -1,0 +1,8 @@
+manim/.venv/
+manim/media/
+motion/node_modules/
+motion/output/
+motion/public/narration.wav
+audio/
+voice/
+__pycache__/
