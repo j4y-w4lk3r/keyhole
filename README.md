@@ -98,7 +98,14 @@ No browser extension, no phone app, no server that can decrypt.
 
 ## macOS
 
-The same source builds on macOS (Apple Silicon). `get`, `add`, `update`, `rm` and the vault checks work as on Linux; the session daemon (`keyhole session`, `type`) is Linux-only and refuses to start elsewhere, because its caller checks need SO_PEERPIDFD, pidfd and cgroups.
+The same source builds on macOS (Apple Silicon). `get`, `add`, `update`, `rm` and the vault checks work as on Linux.
+
+The session daemon also runs on macOS, with fewer checks:
+- The socket is mode 600 in a mode 700 folder, as on Linux.
+- Each client's uid comes from `getpeereid` (the uid it had at `connect()`). A client that is not you is refused, as with `SO_PEERCRED` on Linux. Its pid (`LOCAL_PEERPID`) is only used in the refusal log.
+- The policy (`/etc/keyhole/policy`) needs SO_PEERPIDFD, pidfd and cgroups, which macOS lacks. Every entry named in the policy is therefore refused on macOS. Entries that are not named stay open to any program you run, as on Linux.
+- `type` is Linux-only (wtype, Hyprland).
+- On other systems the daemon refuses every client.
 
 - macOS reads its own pins: `age.macos.pin`, `gpg.macos.pin`, `fido.macos.pin`. Update them on purpose after a Homebrew upgrade, then rebuild.
 - Process memory is protected with `PT_DENY_ATTACH` instead of `PR_SET_DUMPABLE`.

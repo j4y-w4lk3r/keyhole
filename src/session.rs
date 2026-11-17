@@ -575,12 +575,12 @@ mod tests {
     }
 }
 
-// The session server checks callers with Linux-only kernel features
-// (SO_PEERPIDFD, pidfd_send_signal, cgroups). Elsewhere it refuses every client,
-// so it can never run with weaker checks.
+// The per-entry policy checks callers with Linux-only kernel features
+// (SO_PEERPIDFD, pidfd_send_signal, cgroups). Elsewhere every entry named in the
+// policy is refused, so it can never run with weaker checks.
 #[cfg(not(target_os = "linux"))]
 fn peer_pidfd(_stream: &UnixStream) -> Result<OwnedFd, String> {
-    Err("the keyhole session is Linux-only".into())
+    Err("entries limited by the policy can only be read on Linux".into())
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -588,7 +588,61 @@ fn pid_is_alive(_pidfd: &OwnedFd) -> bool {
     false
 }
 
-#[cfg(not(target_os = "linux"))]
+// Neither Linux nor macOS: refuse every client.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn same_user(_stream: &UnixStream) -> Result<i32, String> {
     Err("the keyhole session is Linux-only".into())
+}
+
+/// macOS: getpeereid gives the effective uid the client had when it called connect(),
+/// like SO_PEERCRED on Linux. LOCAL_PEERPID gives its pid, which is only written to the
+/// refusal log: entries named in the policy stay refused here (see peer_pidfd).
+#[cfg(target_os = "macos")]
+fn same_user(stream: &UnixStream) -> Result<i32, String> {
+    use std::os::unix::io::AsRawFd;
+    let fd = stream.as_raw_fd();
+    // Not 0: if the call wrote nothing, a daemon running as root must not match.
+    let mut uid = libc::uid_t::MAX;
+    let mut gid = libc::gid_t::MAX;
+    if unsafe { libc::getpeereid(fd, &mut uid, &mut gid) } != 0 {
+        return Err("could not read the client user id".into());
+    }
+    let euid = unsafe { libc::geteuid() };
+    if uid != euid {
+        return Err("refusing a client that is not you".into());
+    }
+    let mut pid: libc::pid_t = 0;
+    let mut len = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
+    let rc = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERPID,
+            &mut pid as *mut libc::pid_t as *mut libc::c_void,
+            &mut len,
+        )
+    };
+    if rc != 0 || len as usize != std::mem::size_of::<libc::pid_t>() || pid <= 0 {
+        return Err("could not identify the client".into());
+    }
+    Ok(pid)
+}
+
+// Runs on Linux and macOS: a client with your uid is let through same_user.
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod peer_tests {
+    use super::*;
+
+    #[test]
+    fn a_client_running_as_you_is_accepted_with_its_pid() {
+        let path = crate::harden::scratch_base()
+            .join(format!("keyhole-peer-{}.sock", std::process::id()));
+        let _ = fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        let _client = UnixStream::connect(&path).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let _ = fs::remove_file(&path);
+        let pid = same_user(&server).unwrap();
+        assert_eq!(pid, std::process::id() as i32);
+    }
 }
