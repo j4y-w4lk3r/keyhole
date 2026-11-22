@@ -4,8 +4,11 @@
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::os::unix::io::AsRawFd;
 #[cfg(target_os = "linux")]
-use std::os::unix::io::{AsRawFd, FromRawFd};
+use std::os::unix::io::FromRawFd;
+#[cfg(target_os = "linux")]
 use std::os::unix::io::OwnedFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -378,6 +381,16 @@ fn authorize(request: &Request, stream: &UnixStream, pid: i32) -> Result<(), Str
     if !policy.restricts(name) {
         return Ok(());
     }
+    check_restricted(&policy, name, stream, pid)
+}
+
+#[cfg(target_os = "linux")]
+fn check_restricted(
+    policy: &crate::policy::Policy,
+    name: &str,
+    stream: &UnixStream,
+    pid: i32,
+) -> Result<(), String> {
     let pidfd = peer_pidfd(stream)?;
     let cgroup = crate::policy::cgroup_of(pid)?;
     if !pid_is_alive(&pidfd) {
@@ -387,6 +400,18 @@ fn authorize(request: &Request, stream: &UnixStream, pid: i32) -> Result<(), Str
         return Err(format!("this program may not read '{name}'"));
     }
     Ok(())
+}
+
+// Restricted entries are tied to Linux cgroups. Without them there is no check as strong,
+// so a restricted entry is never given out here (fail closed); the others work as on Linux.
+#[cfg(not(target_os = "linux"))]
+fn check_restricted(
+    _policy: &crate::policy::Policy,
+    name: &str,
+    _stream: &UnixStream,
+    _pid: i32,
+) -> Result<(), String> {
+    Err(format!("'{name}' is restricted by policy, which needs Linux cgroups"))
 }
 
 /// Log and notify, because the refused program will not tell anyone.
@@ -575,20 +600,39 @@ mod tests {
     }
 }
 
-// The session server checks callers with Linux-only kernel features
-// (SO_PEERPIDFD, pidfd_send_signal, cgroups). Elsewhere it refuses every client,
-// so it can never run with weaker checks.
-#[cfg(not(target_os = "linux"))]
-fn peer_pidfd(_stream: &UnixStream) -> Result<OwnedFd, String> {
-    Err("the keyhole session is Linux-only".into())
+// macOS: getpeereid gives the client's user, LOCAL_PEERPID its pid (for the log only;
+// no decision on macOS depends on the pid).
+#[cfg(target_os = "macos")]
+fn same_user(stream: &UnixStream) -> Result<i32, String> {
+    const SOL_LOCAL: libc::c_int = 0;
+    const LOCAL_PEERPID: libc::c_int = 0x002;
+    let fd = stream.as_raw_fd();
+    let (mut uid, mut gid): (libc::uid_t, libc::gid_t) = (0, 0);
+    if unsafe { libc::getpeereid(fd, &mut uid, &mut gid) } != 0 {
+        return Err("could not read the client user id".into());
+    }
+    if uid != unsafe { libc::geteuid() } {
+        return Err("refusing a client that is not you".into());
+    }
+    let mut pid: libc::pid_t = 0;
+    let mut len = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
+    let rc = unsafe {
+        libc::getsockopt(
+            fd,
+            SOL_LOCAL,
+            LOCAL_PEERPID,
+            &mut pid as *mut libc::pid_t as *mut libc::c_void,
+            &mut len,
+        )
+    };
+    if rc != 0 || pid <= 0 {
+        return Err("could not identify the client".into());
+    }
+    Ok(pid)
 }
 
-#[cfg(not(target_os = "linux"))]
-fn pid_is_alive(_pidfd: &OwnedFd) -> bool {
-    false
-}
-
-#[cfg(not(target_os = "linux"))]
+// Other systems: no checked way to know the caller, so every client is refused.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn same_user(_stream: &UnixStream) -> Result<i32, String> {
-    Err("the keyhole session is Linux-only".into())
+    Err("the keyhole session runs on Linux and macOS only".into())
 }

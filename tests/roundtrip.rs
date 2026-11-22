@@ -385,7 +385,7 @@ fn an_extra_age_recipient_is_refused() {
     assert!(err.contains("hidden"), "{err}");
 }
 
-#[cfg(target_os = "linux")] // the session daemon is Linux-only
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn daemon_locks_when_idle_and_unlock_reads_again() {
     let practice = Practice::new("daemon");
