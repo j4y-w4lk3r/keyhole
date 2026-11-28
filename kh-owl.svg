@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- keyhole owl, line version (23/11/2026): one colour, outlines only -->
+  <g fill="none" stroke="#F2C14E" stroke-width="7" stroke-linejoin="round" stroke-linecap="round">
+    <!-- head + body: one geometric shield with outward ear tufts -->
+    <path d="M128 72 L184 90 L226 58 L204 116 L206 152 L176 204 L128 230 L80 204 L50 152 L52 116 L30 58 L72 90 Z"/>
+    <!-- V brow -->
+    <path d="M76 100 L128 120 L180 100"/>
+    <!-- eyes -->
+    <circle cx="100" cy="132" r="20"/>
+    <circle cx="156" cy="132" r="20"/>
+    <!-- beak -->
+    <path d="M120 152 L128 164 L136 152"/>
+    <!-- keyhole in the chest -->
+    <path d="M128 176 a11 11 0 1 1 -0.01 0 Z M122 196 L118 214 L138 214 L134 196"/>
+  </g>
+  <!-- pupils: the only filled bits -->
+  <circle cx="100" cy="132" r="6" fill="#F2C14E"/>
+  <circle cx="156" cy="132" r="6" fill="#F2C14E"/>
+</svg>
