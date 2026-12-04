@@ -104,10 +104,15 @@ impl Trust {
         tmp.push(".tmp");
         let tmp = PathBuf::from(tmp);
         self.sign_to(age_path, &tmp)?;
+        if let Err(e) = crate::sync_file(&tmp) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
         fs::rename(&tmp, &sig_path).map_err(|e| {
             let _ = fs::remove_file(&tmp);
             format!("replace {}: {e}", sig_path.display())
-        })
+        })?;
+        crate::sync_parent(&sig_path)
     }
 
     /// Sign `age_path` into `sig_path`. A failure leaves nothing at `sig_path`,

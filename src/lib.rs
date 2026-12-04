@@ -63,13 +63,37 @@ pub fn store(path: &Path, vault: &vault::Vault, trust: &trust::Trust) -> Result<
     let tmp = result?;
     let tmp_sig = trust::signature_path(&tmp);
     let replaced = trust.sign_to(&tmp, &tmp_sig).and_then(|()| {
+        // On the stick before the rename, and the renames themselves after it: a stick pulled out
+        // right after keyhole returns must still hold both files (04/12/2026: an unflushed exFAT
+        // stick ended up with the new vault and an empty signature, so it would not open).
+        sync_file(&tmp)?;
+        sync_file(&tmp_sig)?;
         let sig = trust::signature_path(path);
         fs::rename(&tmp_sig, &sig).map_err(|e| format!("replace {}: {e}", sig.display()))?;
-        fs::rename(&tmp, path).map_err(|e| format!("replace {}: {e}", path.display()))
+        fs::rename(&tmp, path).map_err(|e| format!("replace {}: {e}", path.display()))?;
+        sync_parent(path)
     });
     if replaced.is_err() {
         let _ = fs::remove_file(&tmp);
         let _ = fs::remove_file(&tmp_sig);
     }
     replaced
+}
+
+/// Flush a file's data to the device (on macOS Rust's sync_all is F_FULLFSYNC).
+pub fn sync_file(path: &Path) -> Result<(), String> {
+    fs::File::open(path)
+        .and_then(|f| f.sync_all())
+        .map_err(|e| format!("sync {}: {e}", path.display()))
+}
+
+/// Flush the folder that holds `path`, so a rename into it is on the device too.
+pub fn sync_parent(path: &Path) -> Result<(), String> {
+    let dir = match path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    fs::File::open(dir)
+        .and_then(|f| f.sync_all())
+        .map_err(|e| format!("sync {}: {e}", dir.display()))
 }
