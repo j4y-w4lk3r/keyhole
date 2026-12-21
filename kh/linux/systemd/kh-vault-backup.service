@@ -1,0 +1,14 @@
+# kh-vault-backup (23/11/2026): when J4Y-USB-DAY is mounted, copy the keyhole vault to the backup host
+# if it changed since the newest copy there (encrypted file; see kh/bin/kh-vault-backup).
+[Unit]
+Description=Back up the keyhole vault to the backup host when the stick is mounted
+ConditionPathExists=/run/media/%u/J4Y-USB-DAY/vault/keyhole-trial.age
+After=run-media-j4y-J4Y\x2dUSB\x2dDAY.mount network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/kh-vault-backup
+TimeoutStartSec=2min
+
+[Install]
+WantedBy=run-media-j4y-J4Y\x2dUSB\x2dDAY.mount

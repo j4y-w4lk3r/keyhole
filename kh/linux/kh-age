@@ -1,0 +1,19 @@
+#!/bin/bash
+# kh-age (25/11/2026): `age` that uses only the right bio key. Same arguments as age.
+# It reads which key the -i identity belongs to (…-bu.txt -> bio key bu, else bio key daily) and sets
+# FIDO2_TOKEN to that key's device (kh-which --device), a built-in option of age-plugin-fido2-hmac:
+# only that key blinks and one touch is enough, even with both keys plugged in. If the key is not
+# plugged in it says so instead of waiting. KH_KEY=daily|bu overrides the guess.
+role=${KH_KEY:-}
+if [ -z "$role" ]; then
+  prev=
+  for a in "$@"; do
+    if [ "$prev" = -i ] || [ "$prev" = --identity ]; then case $a in *-bu.txt) role=bu ;; *) role=${role:-daily} ;; esac; fi
+    prev=$a
+  done
+fi
+if [ -n "$role" ] && [ -z "${FIDO2_TOKEN:-}" ]; then
+  dev=$(~/.local/bin/kh-which --device "$role" 2>/dev/null) || { echo "kh-age: bio key $role is not plugged in" >&2; exit 1; }
+  export FIDO2_TOKEN=$dev
+fi
+exec age "$@"

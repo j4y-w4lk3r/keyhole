@@ -1,0 +1,9 @@
+# Copy to <stick>/.j4y/kh/settings on J4Y-USB-DAY (and J4Y-USB-BU). Plain NAME=value lines only.
+# Where kh-vault-backup keeps the vault copies: an ssh target, and a folder under that user's home.
+KH_BACKUP_HOST=user@backup-host
+KH_BACKUP_DIR=backups/keyhole-vault
+# Where kh-repin keeps the old keyhole binary before it rebuilds (folder under that user's home).
+KH_EDITBAK_HOST=user@backup-host
+KH_EDITBAK_DIR=backups/before-edit
+# Where kh list reads the keyhole + OpenBao table (runs ~/.local/bin/secrets there).
+KH_SECRETS_HOST=user@secrets-host

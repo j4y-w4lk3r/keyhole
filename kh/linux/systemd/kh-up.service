@@ -1,0 +1,17 @@
+# kh-up (16/11/2026): when the J4Y-USB-DAY stick is mounted (or at login with the stick in),
+# open the keyhole daemon window. It still needs a Token2 touch; nothing unlocks by itself.
+[Unit]
+Description=Open the keyhole daemon window (touch to unlock)
+ConditionPathExists=/run/media/%u/J4Y-USB-DAY/vault/keyhole-trial.age
+After=run-media-j4y-J4Y\x2dUSB\x2dDAY.mount
+
+[Service]
+Type=oneshot
+# wait up to 60 s for the Hyprland session (at login the stick can be there first)
+ExecStartPre=/bin/sh -c 'for i in $(seq 60); do ls /run/user/%U/hypr/*/hyprland.lock >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1'
+ExecStart=%h/.local/bin/gui-run %h/.local/bin/kh-up
+# kh-up starts the window detached; keep it alive when this oneshot ends
+KillMode=process
+
+[Install]
+WantedBy=run-media-j4y-J4Y\x2dUSB\x2dDAY.mount default.target

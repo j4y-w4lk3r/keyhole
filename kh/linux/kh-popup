@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""kh-popup ["message"] (23/11/2026): Linux (Hyprland) twin of the Mac's kh-popup. A translucent rounded
+window with the keyhole owl while keyhole waits for the Token2 touch. When `keyhole session` says
+unlocked it says "Unlocked" in green and fades out; after 2 min "Not unlocked". It never takes the
+keyboard (layer-shell overlay, keyboard mode none); a click closes it. Only one at a time."""
+import fcntl, os, subprocess, sys, time
+
+# gtk4-layer-shell must be loaded before libwayland, which Python cannot order itself: re-run preloaded
+LIB = "/usr/lib/libgtk4-layer-shell.so"
+if LIB not in os.environ.get("LD_PRELOAD", "") and os.path.exists(LIB):
+    os.environ["LD_PRELOAD"] = (LIB + " " + os.environ.get("LD_PRELOAD", "")).strip()
+    os.execv(sys.executable, [sys.executable] + sys.argv)
+
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gtk4LayerShell", "1.0")
+from gi.repository import Gtk, Gtk4LayerShell as LS, GLib, Gdk
+
+MSG = sys.argv[1] if len(sys.argv) > 1 else "Touch the bio key"
+OWL = os.path.expanduser("~/.local/share/kh/kh-owl.png")
+KEYHOLE = os.path.expanduser("~/.local/bin/keyhole")
+
+lock = open(os.path.expanduser("~/.cache/keyhole-popup.lock"), "w")
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(0)
+
+CSS = b"""
+window.khpop { background: transparent; }
+.card { background: rgba(28, 29, 36, 0.86); border-radius: 34px;
+        border: 1px solid rgba(255, 255, 255, 0.16); padding: 34px 46px 38px 46px; }
+.title { color: rgba(255, 255, 255, 0.95); font-size: 32px; font-weight: 600; }
+.sub { color: rgba(255, 255, 255, 0.75); font-size: 19px; }
+.ok { color: #73D98C; }
+.bad { color: #F27366; }
+@keyframes pulse { from { opacity: 1; } to { opacity: 0.45; } }
+.pulse { animation: pulse 0.9s ease-in-out infinite alternate; }
+.fade { transition: opacity 300ms ease; opacity: 0; }
+"""
+
+
+def session():
+    try:
+        return subprocess.run([KEYHOLE, "session"], capture_output=True, text=True, timeout=3).stdout.strip()
+    except Exception:
+        return "off"
+
+
+def activate(app):
+    prov = Gtk.CssProvider()
+    prov.load_from_data(CSS)
+    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov,
+                                              Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    win = Gtk.ApplicationWindow(application=app)
+    win.add_css_class("khpop")
+    LS.init_for_window(win)
+    LS.set_namespace(win, "kh-popup")
+    LS.set_layer(win, LS.Layer.OVERLAY)
+    LS.set_keyboard_mode(win, LS.KeyboardMode.NONE)   # never takes the keyboard
+    # centred, a bit above the middle
+    LS.set_anchor(win, LS.Edge.TOP, True)
+    mon = Gdk.Display.get_default().get_monitors().get_item(0)
+    h = mon.get_geometry().height if mon else 1080
+    LS.set_margin(win, LS.Edge.TOP, int(h * 0.26))
+
+    card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    card.add_css_class("card")
+    card.set_size_request(420, -1)
+    owl = Gtk.Image.new_from_file(OWL)
+    owl.set_pixel_size(300)
+    title = Gtk.Label(label="keyhole")
+    title.add_css_class("title")
+    sub = Gtk.Label(label=MSG)
+    sub.add_css_class("sub")
+    for w in (owl, title, sub):
+        card.append(w)
+    win.set_child(card)
+
+    click = Gtk.GestureClick()
+    click.connect("released", lambda *a: app.quit())
+    card.add_controller(click)
+    win.present()
+
+    start = time.time()
+
+    # breathing, like the Mac (0.9 s down, 0.9 s up): the owl fades 100% -> 35% -> 100% while waiting
+    import math
+    breathing = [True]
+    def breathe():
+        if not breathing[0]:
+            owl.set_opacity(1.0)
+            return False
+        owl.set_opacity(0.675 + 0.325 * math.cos((time.time() - start) * 2 * math.pi / 1.8))
+        return True
+    GLib.timeout_add(33, breathe)
+
+    def finish(ok):
+        breathing[0] = False
+        sub.set_label("Unlocked" if ok else "Not unlocked (no touch in 2 min)")
+        sub.add_css_class("ok" if ok else "bad")
+        GLib.timeout_add(1200 if ok else 4000, lambda: (card.add_css_class("fade"),
+                                                        GLib.timeout_add(320, app.quit))[1] and False)
+        return False
+
+    # the session check runs in its own thread: while the daemon waits for the touch, `keyhole session`
+    # can hang for seconds, and in the GTK thread that froze the breathing after one breath
+    import threading
+    state = {"s": ""}
+    def checker():
+        while breathing[0]:
+            state["s"] = session()
+            time.sleep(0.5)
+    threading.Thread(target=checker, daemon=True).start()
+
+    def poll():
+        if state["s"] == "unlocked":
+            return finish(True)
+        if time.time() - start > 120:
+            return finish(False)
+        return True
+
+    GLib.timeout_add(250, poll)
+
+
+app = Gtk.Application(application_id="dev.j4y.khpopup")
+app.connect("activate", activate)
+app.run([])

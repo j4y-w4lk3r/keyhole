@@ -1,0 +1,62 @@
+#!/bin/bash
+# kh-vault-backup (23/11/2026): copy the keyhole vault (keyhole-trial.age + .sig, encrypted to the
+# Daily/BU/Root/recovery keys, useless without one of them) from the J4Y-USB-DAY stick to the backup host
+# (KH_BACKUP_HOST, folder KH_BACKUP_DIR/dd-mm-yyyy/ in its home), only when it differs from the newest copy there.
+# Both come from the stick's settings file (kh/lib/kh-settings.sh), not from this public repo (21/12/2026).
+# Runs on every plug-in (Linux: kh-vault-backup.service from the mount unit; Mac: kh-stick from launchd).
+# Every successful run also leaves a stamp on the backup host (vault/.day-check: time, host) so `lab` can show
+# when the stick was last checked, even when nothing changed (25/11/2026).
+#   kh-vault-backup [VAULT_DIR]     default: the stick's vault folder on this machine
+#   kh-vault-backup --bu [DIR]      J4Y-USB-BU: read only, never writes to the stick and never copies;
+#                                   compares its vault with the backup host's newest copy and stamps vault/.bu-check
+#                                   (time, host, same|differs|novault), so `lab` can nag monthly.
+set -euo pipefail
+STICK=J4Y-USB-DAY; BU=0
+[ "${1:-}" = --bu ] && { BU=1; STICK=J4Y-USB-BU; shift; }
+case $(uname -s) in
+Darwin) DIR=${1:-/Volumes/$STICK/vault}; sum() { shasum -a 256 "$1" | cut -d' ' -f1; } ;;
+*)      DIR=${1:-/run/media/$USER/$STICK/vault}; sum() { sha256sum "$1" | cut -d' ' -f1; } ;;
+esac
+. "$(dirname "$(readlink -f "$0")")/../lib/kh-settings.sh"
+kh_settings || exit 1
+: "${KH_BACKUP_HOST:?no KH_BACKUP_HOST in the stick settings}" "${KH_BACKUP_DIR:?no KH_BACKUP_DIR in the stick settings}"
+BH=$KH_BACKUP_HOST; VD=$KH_BACKUP_DIR
+note() {   # one line to the log, and a desktop notification
+	echo "kh-vault-backup: $1"
+	if [ "$(uname -s)" = Darwin ]; then
+		/opt/homebrew/bin/terminal-notifier -title "keyhole vault" -message "$1" -group kh-vault >/dev/null 2>&1 || true
+	else
+		notify-send -a keyhole "keyhole vault" "$1" >/dev/null 2>&1 || true
+	fi
+}
+stamp() {   # stamp FILE WORDS...: one line "epoch host words" on the backup host
+	ssh -o BatchMode=yes -o ConnectTimeout=10 "$BH" \
+		"mkdir -p ~/$VD && echo $(date +%s) $(hostname -s) ${2:-} > ~/$VD/$1" \
+		|| echo "kh-vault-backup: could not write the $1 stamp on the backup host"
+}
+V=$DIR/keyhole-trial.age
+if [ ! -r "$V" ] || [ ! -r "$V.sig" ]; then
+	if [ $BU = 1 ] && [ -d "$(dirname "$DIR")" ]; then
+		stamp .bu-check novault; note "J4Y-USB-BU has no keyhole vault yet: copy vault/ from J4Y-USB-DAY"; exit 0
+	fi
+	echo "kh-vault-backup: no vault at $DIR (stick not mounted?)"; exit 0
+fi
+have=$(sum "$V")
+newest=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$BH" \
+	"f=\$(ls -t ~/$VD/*/keyhole-trial.age 2>/dev/null | head -1); [ -n \"\$f\" ] && sha256sum \"\$f\" | cut -d' ' -f1" ) \
+	|| { note "backup host not reachable: vault NOT backed up"; exit 1; }
+if [ $BU = 1 ]; then
+	if [ "$have" = "$newest" ]; then stamp .bu-check same; echo "kh-vault-backup: J4Y-USB-BU vault is the same as the backup host's"
+	else stamp .bu-check differs; note "J4Y-USB-BU vault differs from the backup host's newest copy: sync it from J4Y-USB-DAY"; fi
+	exit 0
+fi
+if [ "$have" = "$newest" ]; then stamp .day-check; echo "kh-vault-backup: the backup host already has this vault"; exit 0; fi
+day=$(date +%d-%m-%Y)
+tar c -C "$DIR" keyhole-trial.age keyhole-trial.age.sig | ssh -o BatchMode=yes -o ConnectTimeout=10 "$BH" "
+	set -e; b=~/$VD; d=\$b/$day
+	[ -e \$d/keyhole-trial.age ] && d=\$b/${day}_\$(date +%H-%M)
+	mkdir -p \$d && chmod 700 \$b \$d && tar x -C \$d && chmod 600 \$d/*
+	[ \"\$(sha256sum \$d/keyhole-trial.age | cut -d' ' -f1)\" = $have ] && echo \$d" >/dev/null \
+	|| { note "copy to the backup host failed: vault NOT backed up"; exit 1; }
+stamp .day-check
+note "vault changed: new copy on the backup host ($day)"

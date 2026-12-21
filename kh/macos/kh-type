@@ -1,0 +1,37 @@
+#!/bin/bash
+# kh-type NAME (2026-11-09): type a keyhole entry into the frontmost window, after a Token2 touch.
+# Bound in Karabiner: F+J -> mac-login, F+1 -> 1password-unlock. The value goes keyhole -> pipe -> osascript
+# stdin (never argv, never a file). Refuses unless the frontmost app is on that entry's allowlist.
+set -u
+name=${1:?usage: kh-type NAME}
+case $name in
+  # lock/login screen, macOS password dialogs (admin prompts, keychain), screen saver, System Settings.
+  # NOT terminals: typing the Mac password into kitty is how the 1Password password leaked (2026-11-09).
+  mac-login)         allow="loginwindow|SecurityAgent|ScreenSaverEngine|System Settings|coreautha|UserNotificationCenter" ;;
+  1password-unlock)  allow="1Password" ;;   # ONLY the 1Password app, never anywhere
+  *)                 osascript -e "display notification \"no allowlist for $name\" with title \"kh-type refused\""; exit 2 ;;
+esac
+LOG=$HOME/Library/Logs/kh-type.log
+log() { printf '%s %s front=%s %s\n' "$(date +%H:%M:%S)" "$name" "${front:-?}" "$1" >> "$LOG"; }
+front=$(osascript -e 'tell application "System Events" to get name of first application process whose frontmost is true' 2>/dev/null)
+ok=0; IFS="|" read -ra apps <<< "$allow"; for a in "${apps[@]}"; do [[ $front == "$a" ]] && ok=1; done
+# locked screen: the frontmost app is not always readable there, so ask the session directly
+if [[ $name == mac-login && $ok != 1 ]] && ioreg -n Root -d1 -a 2>/dev/null | grep -A1 "<key>CGSSessionScreenIsLocked</key>" | grep -q "<true/>"; then
+  ok=1; front="${front:-locked screen} (locked)"
+fi
+# temporary per-entry override: names listed in ~/.config/kh-type/anywhere may type into any window
+grep -qx "$name" "$HOME/.config/kh-type/anywhere" 2>/dev/null && ok=1
+if [[ $ok != 1 ]]; then
+  osascript -e "display notification \"$name not typed into '$front'\" with title \"kh-type refused\""
+  log "refused"; exit 3
+fi
+log "asking keyhole (touch)"
+osascript -e "display notification \"touch the Token2 for $name\" with title \"kh-type\""
+pw=$($HOME/.local/bin/kh get "$name" 2>/dev/null)
+[[ -n $pw ]] || { log "no value from keyhole"; osascript -e 'display notification "no value from keyhole (touch timed out?)" with title "kh-type"'; exit 4; }
+# AppleScript source on stdin: the value is never a command-line argument. Escape \ and " for the string.
+esc=${pw//\\/\\\\}; esc=${esc//\"/\\\"}
+# clear the field first (Cmd+A, Delete): a stray "f" from the F+J chord must not end up in front of the password
+printf 'tell application "System Events"\nkeystroke "a" using command down\nkey code 51\nkeystroke "%s"\nkey code 36\nend tell\n' "$esc" | osascript - >/dev/null 2>&1
+rc=$?; unset pw esc; log "typed rc=$rc"
+exit $rc

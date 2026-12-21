@@ -1,0 +1,31 @@
+#!/bin/sh
+# kh-stick (23/11/2026): run by launchd (com.j4y.kh-stick) whenever /Volumes changes.
+#   J4Y-USB-DAY appeared -> kh on (the "Touch the Token2" notification; nothing unlocks without
+#                           the touch) and kh-vault-backup (copy to the backup host if the vault changed)
+#   J4Y-USB-DAY gone     -> keyhole lock (the decrypted copy leaves memory) + notification
+# Acts only when the stick's state changed since the last run (launchd also fires for other disks).
+V=/Volumes/J4Y-USB-DAY/vault/keyhole-trial.age
+K=$HOME/.local/bin/keyhole
+N=/opt/homebrew/bin/terminal-notifier
+S=$HOME/.cache/keyhole/stick
+mkdir -p "$HOME/.cache/keyhole" && chmod 700 "$HOME/.cache/keyhole"
+sleep 2   # let the mount settle
+now=out; [ -r "$V" ] && now=in
+prev=$(cat "$S" 2>/dev/null)
+[ "$prev" = "$now" ] && exit 0
+[ -z "$prev" ] && [ "$now" = out ] && { echo out >"$S"; exit 0; }   # first run, no stick: nothing to do
+echo "$now" >"$S"
+echo "$(date '+%d/%m/%Y %H:%M:%S') stick $now"
+if [ "$now" = in ]; then
+	# the ._ files macOS writes next to every file on exFAT (metadata only): removed on every plug-in
+	find /Volumes/J4Y-USB-DAY -path /Volumes/J4Y-USB-DAY/.Spotlight-V100 -prune -o -name "._*" -type f -print0 2>/dev/null | xargs -0 rm -f
+	"$HOME/.local/bin/kh-vault-backup" &
+	"$HOME/.local/bin/kh" on
+	wait
+else
+	rm -f "$HOME/.cache/keyhole/age-identity-daily.txt"   # the private identity copy (kh, 04/12/2026)
+	if "$K" session >/dev/null 2>&1; then
+		"$K" lock >/dev/null 2>&1
+		"$N" -title keyhole -message "Stick removed: keyhole locked" -group keyhole >/dev/null 2>&1
+	fi
+fi

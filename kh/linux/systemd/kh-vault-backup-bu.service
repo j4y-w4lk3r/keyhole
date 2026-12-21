@@ -1,0 +1,13 @@
+# kh-vault-backup-bu (25/11/2026): when J4Y-USB-BU is mounted (by hand, any way), compare its keyhole
+# vault with the backup host's newest copy and stamp the result there for `lab`. Read only: never writes to the stick.
+[Unit]
+Description=Check the J4Y-USB-BU keyhole vault against the backup host when the stick is mounted
+After=run-media-j4y-J4Y\x2dUSB\x2dBU.mount network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/kh-vault-backup --bu
+TimeoutStartSec=2min
+
+[Install]
+WantedBy=run-media-j4y-J4Y\x2dUSB\x2dBU.mount

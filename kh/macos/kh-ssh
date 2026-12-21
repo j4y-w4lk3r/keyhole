@@ -1,0 +1,43 @@
+#!/opt/homebrew/bin/bash
+# kh-ssh (04/12/2026; macOS twin of the Linux kh-ssh): load ssh keys from keyhole into the RAM-only
+# OpenSSH agent (launchd com.j4y.ssh-agent, ~/.ssh/agent/sock). No key file is written to disk; keys
+# leave the agent by themselves after the lifetime (default 12h), or at once with: kh-ssh off
+#   kh-ssh                 admin key (keyhole ssh-j4y-admin): the servers and network gear
+#   kh-ssh aur boox        AUR bot key (ssh-aur-bot), Boox termux key (boox-termux-key)
+#   kh-ssh -t 2h admin     other lifetime
+#   kh-ssh list | off      show loaded keys | remove all keys from the agent
+# ssh finds the loaded key through the .pub file named by IdentityFile in ~/.ssh/config.
+set -euo pipefail
+export SSH_AUTH_SOCK=$HOME/.ssh/agent/sock
+K=$HOME/.local/bin/keyhole
+die() { echo "kh-ssh: $*" >&2; exit 1; }
+[ -S "$SSH_AUTH_SOCK" ] || die "no ssh agent at $SSH_AUTH_SOCK (launchctl kickstart -k gui/$(id -u)/com.j4y.ssh-agent)"
+t=12h
+case "${1:-}" in
+  list) ssh-add -l; exit 0 ;;
+  off) ssh-add -D; exit 0 ;;
+  -t) [ -n "${2:-}" ] || die "-t needs a time like 2h"; t=$2; shift 2 ;;
+  -h|--help|help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+esac
+if [ "$("$K" session 2>/dev/null)" != unlocked ]; then
+  "$HOME/.local/bin/kh" on >/dev/null 2>&1 &   # the popup + "touch the Token2"
+  for _ in $(seq 120); do [ "$("$K" session 2>/dev/null)" = unlocked ] && break; sleep 1; done
+fi
+[ "$("$K" session 2>/dev/null)" = unlocked ] || die "keyhole is locked: plug in the stick, touch bio key daily (kh on)"
+[ $# -gt 0 ] || set -- admin
+err=$(mktemp "${TMPDIR:-/tmp}/kh-ssh.XXXXXX"); trap 'rm -f "$err"' EXIT
+for k in "$@"; do
+  case $k in
+    admin) n=ssh-j4y-admin ;; aur) n=ssh-aur-bot ;; boox) n=boox-termux-key ;; arch) n=ssh-arch-linux ;;
+    *) n=$k ;;
+  esac
+  v=$("$K" ask "$n" 2>"$err") || die "keyhole has no $n"
+  u=$(sed -n 's/^username: //p' "$err"); : >"$err"
+  if [ "$u" = base64 ] || ! grep -q -- '-----BEGIN' <<<"$v"; then
+    printf '%s' "$v" | tr -d '\r\n' | base64 -d | ssh-add -q -t "$t" - || die "could not load $n"
+  else
+    printf '%s\n' "$v" | ssh-add -q -t "$t" - || die "could not load $n"
+  fi
+  v=
+  echo "kh-ssh: $n loaded for $t"
+done

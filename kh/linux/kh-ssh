@@ -1,0 +1,39 @@
+#!/bin/bash
+# kh-ssh (28/11/2026): load ssh keys from keyhole into the memory-only OpenSSH agent on this machine
+# (systemd user ssh-agent.socket, $XDG_RUNTIME_DIR/ssh-agent.socket). No key file is written to disk;
+# keys leave the agent by themselves after the lifetime (default 12h), or at once with: kh-ssh off
+#   kh-ssh                 admin key (keyhole ssh-j4y-admin): the servers and network gear
+#   kh-ssh aur boox        AUR bot key (ssh-aur-bot), Boox termux key (boox-termux-key)
+#   kh-ssh -t 2h admin     other lifetime
+#   kh-ssh list | off      show loaded keys | remove all keys from the agent
+# ssh finds the loaded key through the .pub file next to the old key path (IdentityFile in ~/.ssh/config).
+set -euo pipefail
+export SSH_AUTH_SOCK=${SSH_AUTH_SOCK:-$XDG_RUNTIME_DIR/ssh-agent.socket}
+die() { echo "kh-ssh: $*" >&2; exit 1; }
+t=12h
+case "${1:-}" in
+  list) ssh-add -l; exit 0 ;;
+  off) ssh-add -D; exit 0 ;;
+  -t) [ -n "${2:-}" ] || die "-t needs a time like 2h"; t=$2; shift 2 ;;
+  -h|--help|help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+esac
+[ -S "$SSH_AUTH_SOCK" ] || systemctl --user start ssh-agent.socket
+[ "$(keyhole session 2>/dev/null)" = unlocked ] || { ~/.local/bin/kh-up >/dev/null; for _ in $(seq 60); do [ "$(keyhole session 2>/dev/null)" = unlocked ] && break; sleep 1; done; }
+[ "$(keyhole session 2>/dev/null)" = unlocked ] || die "keyhole is locked: touch bio key daily (kh on)"
+[ $# -gt 0 ] || set -- admin
+for k in "$@"; do
+  case $k in
+    admin) n=ssh-j4y-admin ;; aur) n=ssh-aur-bot ;; boox) n=boox-termux-key ;; arch) n=ssh-arch-linux ;;
+    *) n=$k ;;
+  esac
+  err=$(mktemp /dev/shm/kh-ssh.XXXX); trap 'rm -f "$err"' EXIT
+  v=$(keyhole ask "$n" 2>"$err") || die "keyhole has no $n"
+  u=$(sed -n 's/^username: //p' "$err"); rm -f "$err"
+  if [ "$u" = base64 ] || ! grep -q -- '-----BEGIN' <<<"$v"; then
+    printf '%s' "$v" | tr -d '\r\n' | base64 -d | ssh-add -q -t "$t" - || die "could not load $n"
+  else
+    printf '%s\n' "$v" | ssh-add -q -t "$t" - || die "could not load $n"
+  fi
+  v=
+  echo "kh-ssh: $n loaded for $t"
+done

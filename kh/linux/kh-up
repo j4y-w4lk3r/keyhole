@@ -1,0 +1,76 @@
+#!/bin/bash
+# x: keyhole · Unlock keyhole with the bio key (one touch)
+# kh-up [daily|bu] [Nh] (16/11/2026; 13/12/2026: Nh = stay unlocked until N hours without use, 1-12, e.g. kh-up 8h; 23/11/2026: background service; 25/11/2026: knows which bio key is plugged in):
+# start the keyhole daemon on this machine (service keyhole-daemon), or unlock it if it is locked.
+# kh-which tells silently whether bio key daily or bio key bu is plugged in (both: daily); the daemon
+# then uses that key's identity, through the link ~/.config/j4y/age/age-identity-current.txt.
+# One finger touch: the owl popup (kh-popup) and a notification show while the key blinks and turn
+# into "Unlocked" after the touch. Nothing unlocks without the touch. Does nothing if already unlocked.
+V=/run/media/j4y/J4Y-USB-DAY/vault/keyhole-trial.age
+SRC=/run/media/j4y/J4Y-USB-DAY/.j4y/age/age-identity-daily.txt
+AGE=$HOME/.config/j4y/age
+CUR=$AGE/age-identity-current.txt
+touch_note() {
+  ~/.local/bin/kh-popup "$1" >/dev/null 2>&1 &
+  local id
+  id=$(notify-send -p -a keyhole -u critical "keyhole" "$1" 2>/dev/null) || return 0
+  ( for _ in $(seq 240); do
+      if [ "$(keyhole session 2>/dev/null)" = unlocked ]; then
+        notify-send -r "$id" -a keyhole -t 3000 "keyhole" "Unlocked" >/dev/null 2>&1; exit 0
+      fi
+      sleep 0.5
+    done
+    notify-send -r "$id" -a keyhole -t 8000 "keyhole" "Not unlocked (no touch in 2 min)" >/dev/null 2>&1 ) &
+  disown
+}
+state=$(keyhole session 2>/dev/null || echo off)
+# kh-up 8h (13/12/2026): forget the vault only after 8 h without use instead of 15 min. Applies to this
+# start only; a plain kh-up later goes back to 15 min. Removing the stick still locks at once.
+idle=900; args=()
+for a in "$@"; do
+  if [[ $a =~ ^([1-9]|1[0-2])h$ ]]; then idle=$(( ${a%h} * 3600 ))
+  else args+=("$a"); fi
+done
+set -- "${args[@]}"
+if [ "$idle" != 900 ] && [ "$state" = unlocked ]; then keyhole lock >/dev/null 2>&1; state=locked; fi
+[ "$state" = unlocked ] && [ -z "${1:-}" ] && { echo "keyhole daemon already unlocked"; exit 0; }
+[ -r "$V" ] || { echo "plug in the J4Y-USB-DAY stick first"; exit 1; }
+[ -s "$AGE/age-identity-daily.txt" ] || install -D -m600 "$SRC" "$AGE/age-identity-daily.txt"   # only if missing
+# kh-up [daily|bu]: use that bio key even when both are plugged in (default: kh-which picks, daily first)
+if [ -n "${1:-}" ]; then
+  case $1 in daily|bu) ;; *) echo "usage: kh-up [daily|bu] [1h..12h]"; exit 2 ;; esac
+  if ~/.local/bin/kh-which --all 2>/dev/null | grep -q " $1\$"; then key=$1
+  else echo "bio key $1 is not plugged in"; notify-send -a keyhole "keyhole" "Plug in bio key $1" >/dev/null 2>&1; exit 1; fi
+  # an unlocked daemon on the other key: lock it so this key takes over
+  if [ "$state" = unlocked ] && [ "$(readlink "$CUR")" != "age-identity-$1.txt" ]; then keyhole lock >/dev/null 2>&1; state=locked; fi
+else
+  key=$(~/.local/bin/kh-which 2>/dev/null) || key=none
+fi
+if [ "$key" = none ]; then
+  echo "no bio key found: plug in bio key daily (or bio key bu)"
+  notify-send -a keyhole "keyhole" "Plug in bio key daily (or bio key bu)" >/dev/null 2>&1
+  exit 1
+fi
+want=age-identity-$key.txt
+had=$(readlink "$CUR" 2>/dev/null)
+[ "$had" = "$want" ] || ln -sfn "$want" "$CUR"
+# (re)start the daemon with this key's identity and FIDO2_TOKEN = this key's device (25/11/2026): the
+# age plugin then uses only this key, so only it blinks and one touch is enough, even with both
+# plugged in. A locked daemon holds nothing, so a restart loses nothing and the device path stays fresh.
+# 27/11/2026: at boot the key can answer late (06:31 that day the daemon started without FIDO2_TOKEN,
+# so later unlocks made both keys blink): try for up to 10 s, and never start without it.
+dev=
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  dev=$(~/.local/bin/kh-which --device "$key" 2>/dev/null) && [ -n "$dev" ] && break
+  sleep 1
+done
+if [ -z "$dev" ]; then
+  echo "bio key $key did not answer: unplug and plug it in again, then kh on"
+  notify-send -a keyhole "keyhole" "Bio key $key did not answer: plug it in again, then kh on" >/dev/null 2>&1
+  exit 1
+fi
+systemctl --user set-environment FIDO2_TOKEN="$dev" KH_IDLE="$idle"
+systemctl --user restart keyhole-daemon.service
+systemctl --user unset-environment FIDO2_TOKEN KH_IDLE
+echo "keyhole daemon starting with bio key $key (locks after $((idle / 60)) min without use): touch it when it blinks"
+touch_note "Touch bio key $key to unlock"

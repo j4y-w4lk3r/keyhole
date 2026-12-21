@@ -1,0 +1,62 @@
+#!/bin/bash
+# x: keyhole · Trust a new age after a system update
+# kh-repin (03/12/2026): after a system update replaced /usr/bin/age, let keyhole trust the new one.
+# keyhole has the SHA-256 of the age it trusts compiled in (~/src/keyhole/age.pin) and refuses to
+# unlock with any other. This checks the new age against its signed Arch package (pacman -Qkk),
+# shows old and new, asks y / n once, then: backup of the old keyhole to the backup host (KH_EDITBAK_HOST from the stick settings), new pin, rebuild,
+# install, local commit, restart (one touch). A person approves every new age: never automatic.
+set -euo pipefail
+SRC=${KEYHOLE_SRC:-$HOME/src/keyhole}
+PIN=$SRC/age.pin
+BIN=$HOME/.local/bin/keyhole
+die() { echo "kh-repin: $*" >&2; exit 1; }
+[ -t 0 ] || die "run it on a terminal (it asks y / n)"
+[ -f "$PIN" ] || die "no $PIN"
+path=$(grep -v '^#' "$PIN" | sed -n 1p); old=$(grep -v '^#' "$PIN" | sed -n 2p)
+[ -x "$path" ] || die "$path (from age.pin) is missing"
+new=$(sha256sum "$path" | cut -d' ' -f1)
+if [ "$new" = "$old" ]; then echo "keyhole already trusts this $path ($(age --version 2>/dev/null)): nothing to do"; exit 0; fi
+
+# the new age must be exactly what its signed package installed
+pkg=$(pacman -Qoq "$path" 2>/dev/null) || die "$path belongs to no package: not re-pinning it"
+chk=$(pacman -Qkk "$pkg" 2>&1 | tail -1)
+case $chk in *" 0 altered files"*) ;; *) die "pacman -Qkk $pkg: $chk (the file differs from its package)" ;; esac
+[ -z "$(git -C "$SRC" status --porcelain --untracked-files=no)" ] || die "$SRC has uncommitted changes: commit them first"
+
+when=$(grep -E "\] (upgraded|installed|downgraded) $pkg " /var/log/pacman.log | tail -1 || true)
+echo
+echo " keyhole: trust a new $path?"
+echo
+echo "   package   $(pacman -Q "$pkg")   ($chk)"
+echo "   changed   ${when:-(not in pacman.log)}"
+echo "   old pin   ${old:0:16}…"
+echo "   new file  ${new:0:16}…"
+echo
+read -r -p " trust it, rebuild and install keyhole? y / n: " a
+[ "$a" = y ] || [ "$a" = Y ] || { echo " nothing changed"; exit 0; }
+
+# 1. the old binary to the backup host (the only place backups live), checked
+. "$(dirname "$(readlink -f "$0")")/../lib/kh-settings.sh"
+kh_settings || die "no stick settings: plug in the J4Y-USB-DAY stick"
+[ -n "${KH_EDITBAK_HOST:-}" ] && [ -n "${KH_EDITBAK_DIR:-}" ] || die "no KH_EDITBAK_HOST / KH_EDITBAK_DIR in the stick settings"
+host=$(tailscale status --json 2>/dev/null | jq -r '.Self.DNSName | split(".")[0]' 2>/dev/null || true); host=${host:-$(uname -n)}
+day=$(date +%d-%m-%Y)
+h=$(sha256sum < "$BIN" | cut -d' ' -f1)
+r=$(tailscale ssh "$KH_EDITBAK_HOST" "D=~/$KH_EDITBAK_DIR/$host/$day; mkdir -p \$D; F=\$D/keyhole; n=2; while [ -e \$F ]; do F=\$D/keyhole-\$n; n=\$((n+1)); done; cat > \$F; chmod 600 \$F; echo \$F \$(sha256sum < \$F | cut -d' ' -f1)" < "$BIN" 2>/dev/null) || die "backup to the backup host failed: nothing changed"
+[ "${r##* }" = "$h" ] || die "backup on the backup host does not match: nothing changed"
+echo " old keyhole kept in ${KH_EDITBAK_HOST#*@}:${r% *}"
+
+# 2. new pin, build, check the pin is inside, install
+sed -i "s/^$old\$/$new/" "$PIN"
+grep -qx "$new" "$PIN" || die "could not write the new pin"
+( cd "$SRC" && cargo build --release -q ) || { git -C "$SRC" checkout -- age.pin; die "build failed: age.pin put back"; }
+grep -q "$new" "$SRC/target/release/keyhole" || { git -C "$SRC" checkout -- age.pin; die "the new pin is not in the build: age.pin put back"; }
+install -m 755 "$SRC/target/release/keyhole" "$BIN.new" && mv -f "$BIN.new" "$BIN"
+git -C "$SRC" commit -q -m "age.pin: trust $(pacman -Q "$pkg") (pacman -Qkk clean, kh-repin)" -- age.pin
+echo " keyhole rebuilt with the new pin and installed (commit $(git -C "$SRC" rev-parse --short HEAD))"
+
+# 3. restart the daemon with it
+echo " starting keyhole: touch the bio key when it blinks"
+~/.local/bin/kh-up >/dev/null 2>&1 || true
+for _ in $(seq 120); do [ "$(keyhole session 2>/dev/null)" = unlocked ] && break; sleep 0.5; done
+echo " keyhole: $(keyhole session 2>/dev/null || echo off)"

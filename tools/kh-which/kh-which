@@ -4,7 +4,7 @@
 # dependencies = ["fido2==2.3.0"]
 # ///
 """kh-which (25/11/2026, in keyhole since 21/12/2026): which bio key is plugged in?
-Silent: no touch, no fingerprint, no PIN. Runs on Linux (ws1) and macOS (mb1) through uv, which
+Silent: no touch, no fingerprint, no PIN. Runs on Linux and macOS through uv, which
 keeps its own copy of python-fido2 (pinned above), so nothing is installed system-wide.
 
 Each age identity file (age-identity-daily.txt / -bu.txt) holds its key's FIDO2 credential ID

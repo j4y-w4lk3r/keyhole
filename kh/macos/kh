@@ -1,0 +1,106 @@
+#!/bin/sh
+# kh (2026-11-08, 23/11/2026: lock/unlock, 15 min idle, notifications): keyhole with a session daemon,
+# so a burst of reads costs one Token2 touch.
+#   kh status          off | locked | unlocked
+#   kh on | kh unlock  unlock (one touch); starts the daemon if none runs
+#   kh lock            forget the vault now (the daemon keeps running; next use = one touch)
+#   kh off             lock and stop the daemon
+#   kh list            entry names (no touch when unlocked)
+#   kh get NAME        password on stdout, "username: X" on stderr
+#                      unlocked -> no touch; locked -> one touch to unlock; no daemon -> plain keyhole get
+#   kh show NAME       show one secret on the terminal's alternate screen: never in the scrollback,
+#                      tmux history or any file; hidden again after Enter or 30 s
+# While the key blinks: the keyhole popup (kh-popup) and a "Touch the Token2" notification; both turn
+# into "Unlocked" after the touch and go away. 23/11/2026: idle 5 min (rui needs keyhole only once a run).
+V=/Volumes/J4Y-USB-DAY/vault/keyhole-trial.age
+STICK_I=/Volumes/J4Y-USB-DAY/.j4y/age/age-identity-daily.txt
+# 04/12/2026 (j4y chose this): exFAT shows every file on the stick as mode 700 and keyhole wants 600, so
+# while the stick is plugged in keyhole uses a private copy in ~/.cache/keyhole (folder 700, file 600).
+# kh-stick deletes it when the stick is pulled out. The copy alone opens nothing without a bio key touch.
+I=$HOME/.cache/keyhole/age-identity-daily.txt
+if [ -r "$STICK_I" ]; then
+	mkdir -p "$HOME/.cache/keyhole" && chmod 700 "$HOME/.cache/keyhole"
+	( umask 077; cp "$STICK_I" "$I.new" ) && chmod 600 "$I.new" && mv -f "$I.new" "$I"
+fi
+K=$HOME/.local/bin/keyhole
+N=/opt/homebrew/bin/terminal-notifier
+D=$HOME/.cache/keyhole
+PIDF=$D/daemon.pid
+IDLE=300
+state() { s=$("$K" session 2>/dev/null) && echo "$s" || echo off; }
+note() { [ -x "$N" ] && "$N" -title keyhole -message "$1" -group keyhole >/dev/null 2>&1; }
+# "Touch the Token2" until the daemon is unlocked (then "Unlocked", gone after 3 s), max 2 min
+touch_note() {
+	note "$1"
+	[ -x "$HOME/.local/bin/kh-popup" ] && "$HOME/.local/bin/kh-popup" "$1" >/dev/null 2>&1 &
+	( n=0; while [ $n -lt 240 ]; do
+		if [ "$(state)" = unlocked ]; then note "Unlocked"; sleep 3; "$N" -remove keyhole >/dev/null 2>&1; exit 0; fi
+		sleep 0.5; n=$((n+1)); done
+	  note "Not unlocked (no touch in 2 min)" ) >/dev/null 2>&1 &
+}
+case "$1" in
+on|unlock)
+	st=$(state)
+	[ "$st" = unlocked ] && { echo "kh: already unlocked" >&2; exit 0; }
+	[ -r "$V" ] || { echo "kh: plug in the J4Y-USB-DAY stick first" >&2; exit 1; }
+	[ -r "$I" ] || { echo "kh: cannot read the identity on the stick ($STICK_I)" >&2; note "Cannot read the stick"; exit 1; }
+	# 21/12/2026, as kh-up on Linux: FIDO2_TOKEN = the device of the key that owns this identity (kh-which,
+	# keyhole repo), so age-plugin-fido2-hmac asks only that key: one blink, one touch, even with all
+	# keys plugged in. The key can answer late after plugging in: try for up to 10 s, never start without it.
+	W=$HOME/src/keyhole/tools/kh-which/kh-which
+	dev=
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		dev=$(PATH=/opt/homebrew/bin:$PATH "$W" --identity "$I" 2>/dev/null) && [ -n "$dev" ] && break
+		sleep 1
+	done
+	if [ -z "$dev" ]; then
+		echo "kh: bio key daily did not answer: plug it in again, then kh on" >&2
+		note "Bio key daily did not answer: plug it in again, then kh on"; exit 1
+	fi
+	# A locked daemon holds nothing, so restarting it loses nothing; the new one gets FIDO2_TOKEN.
+	if [ "$st" = locked ]; then
+		[ -f "$PIDF" ] && kill "$(cat "$PIDF")" 2>/dev/null
+		pkill -u "$(id -u)" -f "^$K daemon " 2>/dev/null
+		n=0; while [ $n -lt 10 ] && [ "$(state)" != off ]; do sleep 0.5; n=$((n+1)); done
+	fi
+	mkdir -p "$D" && chmod 700 "$D"
+	echo ">> touch the Token2 (keyhole daemon, forgets after ${IDLE}s idle)" >&2
+	touch_note "Touch the Token2 to unlock"
+	FIDO2_TOKEN="$dev" nohup "$K" daemon "$V" -i "$I" --idle "$IDLE" >>"$D/daemon.log" 2>&1 </dev/null &
+	echo $! >"$PIDF"
+	n=0; while [ $n -lt 120 ]; do [ "$(state)" = unlocked ] && { echo "kh: unlocked" >&2; exit 0; }; kill -0 "$(cat "$PIDF")" 2>/dev/null || break; sleep 1; n=$((n+1)); done
+	echo "kh: daemon did not unlock, see $D/daemon.log" >&2; exit 1 ;;
+lock)
+	"$K" lock >/dev/null 2>&1; echo "kh: $(state)" >&2 ;;
+off)
+	"$K" lock >/dev/null 2>&1
+	[ -f "$PIDF" ] && kill "$(cat "$PIDF")" 2>/dev/null; rm -f "$PIDF"
+	pkill -u "$(id -u)" -f "^$K daemon " 2>/dev/null
+	echo "kh: $(state)" >&2 ;;
+status) state ;;
+show)
+	[ -n "$2" ] && [ -t 1 ] || { echo "usage: kh show NAME (on a terminal)" >&2; exit 2; }
+	sec=$("$0" get "$2" 2>/dev/null)
+	[ -n "$sec" ] || { echo "kh: no '$2' (or not unlocked)" >&2; exit 1; }
+	tput smcup; clear; printf '\n   %s\n\n   %s\n' "$sec" "(Enter, or 30 s: hidden again)"
+	read -t 30 -s _ ; tput rmcup; sec=; exit 0 ;;
+list)   # 05/12/2026: the table of keyhole + OpenBao (secrets, names only); kh names = the plain list
+	# 21/12/2026: the host comes from the stick settings (KH_SECRETS_HOST), not from this public repo
+	. "$(dirname "$(readlink -f "$0")")/../lib/kh-settings.sh"; kh_settings || exit 1
+	if [ "$(state)" = unlocked ]; then exec /opt/homebrew/bin/tailscale ssh "$KH_SECRETS_HOST" "SECRETS_COLOR=1 ~/.local/bin/secrets refresh ${2:-}"; fi
+	exec /opt/homebrew/bin/tailscale ssh "$KH_SECRETS_HOST" "SECRETS_COLOR=1 ~/.local/bin/secrets ls ${2:-}" ;;
+names)
+	if [ "$(state)" = unlocked ]; then exec "$K" names; fi
+	exec "$K" list "$V" -i "$I" ;;
+get)
+	[ -n "$2" ] || { echo "usage: kh get NAME" >&2; exit 2; }
+	if [ "$(state)" = locked ] && [ -r "$V" ]; then
+		echo ">> touch the Token2 (keyhole unlock)" >&2; touch_note "Touch the Token2 to unlock"; "$K" unlock >/dev/null 2>&1
+	fi
+	if [ "$(state)" = unlocked ]; then
+		if "$K" names 2>/dev/null | grep -qxF -- "$2"; then exec "$K" ask "$2"; fi
+		echo "kh: daemon has no '$2' (added later?), reading the file" >&2
+	fi
+	exec "$K" get "$V" -i "$I" "$2" ;;
+*) sed -n '2,15p' "$0" >&2; exit 2 ;;
+esac

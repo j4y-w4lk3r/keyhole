@@ -1,0 +1,16 @@
+# kh-lock-on-remove (23/11/2026): stick out = keyhole locked. Runs while J4Y-USB-DAY is mounted;
+# when the mount goes away (unplugged or ejected), it locks the daemon (the vault leaves its memory)
+# and says so. The next plug-in asks for a touch again (kh-up).
+[Unit]
+Description=Lock the keyhole daemon when the J4Y-USB-DAY stick goes away
+BindsTo=run-media-j4y-J4Y\x2dUSB\x2dDAY.mount
+After=run-media-j4y-J4Y\x2dUSB\x2dDAY.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/bin/sh -c '%h/.local/bin/keyhole lock >/dev/null 2>&1 && notify-send -a keyhole "keyhole" "Stick removed: keyhole locked" || true'
+
+[Install]
+WantedBy=run-media-j4y-J4Y\x2dUSB\x2dDAY.mount

@@ -1,0 +1,11 @@
+# keyhole-daemon (23/11/2026): the keyhole session daemon on Linux, in the background (no terminal window).
+# Started by kh-up (stick plugged in, or kh on). It decrypts once with one Token2 touch (kh-popup and a
+# notification say when), then answers kh / rui without a touch; forgets the vault after 15 min idle (27/11/2026, was 5),
+# and kh-lock-on-remove locks it when the stick goes away. Log: journalctl --user -u keyhole-daemon
+[Unit]
+Description=keyhole session daemon (unlocked with one bio key touch)
+
+[Service]
+# 13/12/2026: idle time from KH_IDLE (set by kh-up 8h for that start only), default 900 s = 15 min
+ExecStart=/bin/sh -c 'exec "$HOME/.local/bin/keyhole" daemon /run/media/%u/J4Y-USB-DAY/vault/keyhole-trial.age -i "$HOME/.config/j4y/age/age-identity-current.txt" --idle "$${KH_IDLE:-900}"'
+Restart=no
