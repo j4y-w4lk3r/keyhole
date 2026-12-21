@@ -1,0 +1,108 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["fido2==2.3.0"]
+# ///
+"""kh-which (25/11/2026, in keyhole since 21/12/2026): which bio key is plugged in?
+Silent: no touch, no fingerprint, no PIN. Runs on Linux (ws1) and macOS (mb1) through uv, which
+keeps its own copy of python-fido2 (pinned above), so nothing is installed system-wide.
+
+Each age identity file (age-identity-daily.txt / -bu.txt) holds its key's FIDO2 credential ID
+(bytes 35.. of the bech32 data). A credential works only on the key that made it, so an assertion
+with up=false asks each plugged key "is this yours?" and only the right one says yes.
+
+Identity files are looked for in ~/.config/j4y/age and on the stick (.j4y/age on J4Y-USB-*).
+  kh-which                    prints daily | bu | none     (both plugged: daily)
+  kh-which --path             prints the identity file of that key (nothing if none)
+  kh-which --all              one line per plugged key: device and daily | bu | unknown
+  kh-which --device [daily|bu]   the device of that key (default: daily, else bu)
+  kh-which --identity FILE    the device of the key that owns this identity file
+The device is what age-plugin-fido2-hmac takes in FIDO2_TOKEN: /dev/hidrawN on Linux,
+ioreg://N on macOS. The plugin then uses only that key (one blink, one touch) instead of
+asking to "touch the one you want" when both are plugged in.
+Exit 0 if a known key is plugged in (or, with --identity, the owning key is), 1 if not."""
+import glob, os, sys
+from fido2.hid import CtapHidDevice
+from fido2.ctap2 import Ctap2
+from fido2.ctap import CtapError
+
+ROLES = ("daily", "bu")          # order = preference when both are plugged in
+RP = "age-encryption.org"        # the relying party age-plugin-fido2-hmac uses
+CH = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+USER = os.environ.get("USER", "")
+DIRS = [os.path.expanduser("~/.config/j4y/age"),
+        *sorted(glob.glob("/Volumes/J4Y-USB-*/.j4y/age")),
+        *sorted(glob.glob(f"/run/media/{USER}/J4Y-USB-*/.j4y/age"))]
+
+
+def identity_file(role):
+    return next((p for d in DIRS if os.path.isfile(p := f"{d}/age-identity-{role}.txt")), None)
+
+
+def cred_id(path):
+    try:
+        line = next(l.strip() for l in open(path) if l.startswith("AGE-PLUGIN-FIDO2-HMAC-1"))
+    except (OSError, StopIteration):
+        return None
+    data = line.lower().rsplit("1", 1)[1]
+    acc = bits = 0
+    out = bytearray()
+    for c in data[:-6]:              # bech32 without the 6-char checksum
+        acc = (acc << 5) | CH.index(c); bits += 5
+        while bits >= 8:
+            bits -= 8; out.append((acc >> bits) & 255)
+    return bytes(out[35:])           # version(2) + flag(1) + salt(32), then the credential ID
+
+
+def owns(dev, cid):
+    try:
+        Ctap2(dev).get_assertion(RP, os.urandom(32), [{"type": "public-key", "id": cid}], options={"up": False})
+        return True
+    except CtapError:
+        return False
+
+
+def device_name(dev):
+    p = dev.descriptor.path
+    p = p.decode() if isinstance(p, bytes) else str(p)
+    # python-fido2 names a macOS key by its IORegistry entry ID; libfido2 wants ioreg://ID
+    return f"ioreg://{p}" if sys.platform == "darwin" and not p.startswith("ioreg://") else p
+
+
+def arg_after(flag):
+    i = sys.argv.index(flag)
+    return sys.argv[i + 1] if i + 1 < len(sys.argv) else None
+
+
+def main():
+    devs = list(CtapHidDevice.list_devices())
+    if "--identity" in sys.argv:
+        cid = cred_id(arg_after("--identity") or "")
+        dev = next((d for d in devs if cid and owns(d, cid)), None)
+        if dev:
+            print(device_name(dev))
+        return 0 if dev else 1
+    files = {r: identity_file(r) for r in ROLES}
+    ids = {r: cred_id(f) if f else None for r, f in files.items()}
+    found = [(device_name(d), next((r for r in ROLES if ids[r] and owns(d, ids[r])), "unknown")) for d in devs]
+    if "--device" in sys.argv:
+        want = arg_after("--device")
+        role = want if want in ROLES else next((r for r in ROLES if any(f == r for _, f in found)), None)
+        path = next((p for p, f in found if f == role), None)
+        if path:
+            print(path)
+        return 0 if path else 1
+    if "--all" in sys.argv:
+        for p, r in found:
+            print(p, r)
+        return 0 if any(r != "unknown" for _, r in found) else 1
+    role = next((r for r in ROLES if any(f == r for _, f in found)), None)
+    if "--path" in sys.argv:
+        if role:
+            print(files[role])
+    else:
+        print(role or "none")
+    return 0 if role else 1
+
+
+sys.exit(main())

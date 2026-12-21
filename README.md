@@ -92,6 +92,8 @@ A program running as you cannot join a system service's cgroup, but it can edit 
 
 `keyhole type NAME` types an entry into the focused window and presses Enter, with no shell pipe. Build `tools/keytype` and install it as `/usr/local/lib/keyhole/wtype`, owned by root, mode 711. The kernel then stops other programs running as you from opening its input through `/proc`. keytype sends the keys of a US keyboard and refuses text it cannot type. wtype itself builds a layout from the text, and 1Password dropped characters from it.
 
+`tools/kh-which/kh-which` tells which bio key is plugged in, without a touch, by asking each key whether it owns the credential in an age identity file. `kh-which --identity FILE` prints that key's device (`/dev/hidrawN` on Linux, `ioreg://N` on macOS) for `FIDO2_TOKEN`, so age-plugin-fido2-hmac asks only that key to blink. It is a uv script with python-fido2 pinned in its header, so it needs only `uv` on Linux and macOS. The yazi age-bio plugin runs it from this folder.
+
 ## Not in this version
 
 No browser extension, no phone app, no server that can decrypt.
