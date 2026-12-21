@@ -13,8 +13,8 @@ K=$(cd "$(dirname "$0")" && pwd -P)
 dry=0 force=0 fail=0
 for a in "$@"; do case $a in --dry-run) dry=1 ;; --force) force=1 ;; *) echo "usage: install.sh [--dry-run] [--force]" >&2; exit 2 ;; esac; done
 case $(uname -s) in
-Darwin) os=macos; scripts="kh kh-secret kh-ssh kh-stick kh-type" ;;
-*)      os=linux; scripts="kh-age kh-popup kh-repin kh-secret kh-ssh kh-up" ;;
+Darwin) os=macos; scripts="kh kh-secret kh-ssh kh-stick kh-type keyhole-add-generated" ;;
+*)      os=linux; scripts="kh-age kh-popup kh-repin kh-secret kh-ssh kh-up ggs-password-to-keyhole" ;;
 esac
 
 link() {   # link SRC DST

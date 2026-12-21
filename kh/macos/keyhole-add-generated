@@ -1,0 +1,31 @@
+#!/bin/bash
+# keyhole-add-generated NAME USERNAME [LEN] : generate a random password (never shown) and store it
+# in the keyhole vault. Run with a terminal (ssh -t) so the Token2 PIN prompt for signing can open.
+set -euo pipefail
+[ $# -ge 2 ] || { echo "usage: keyhole-add-generated NAME USERNAME [LEN]"; exit 2; }
+V=/Volumes/J4Y-USB-DAY/vault/keyhole-trial.age
+STICK_I=/Volumes/J4Y-USB-DAY/.j4y/age/age-identity-daily.txt
+# 04/12/2026 (j4y chose this): exFAT shows every file on the stick as mode 700 and keyhole wants 600, so
+# while the stick is plugged in keyhole uses a private copy in ~/.cache/keyhole (folder 700, file 600).
+# kh-stick deletes it when the stick is pulled out. The copy alone opens nothing without a bio key touch.
+I=$HOME/.cache/keyhole/age-identity-daily.txt
+if [ -r "$STICK_I" ]; then
+	mkdir -p "$HOME/.cache/keyhole" && chmod 700 "$HOME/.cache/keyhole"
+	( umask 077; cp "$STICK_I" "$I.new" ) && chmod 600 "$I.new" && mv -f "$I.new" "$I"
+fi
+N=${3:-32}
+gen() { /usr/bin/python3 -I -c 'import secrets,string,sys
+n=int(sys.argv[1]); sym="!#%+-.,:=?@^_~*()[]{}"; al=string.ascii_letters+string.digits+sym
+while True:
+    p="".join(secrets.choice(al) for _ in range(n))
+    if any(c.islower() for c in p) and any(c.isupper() for c in p) and any(c.isdigit() for c in p) and any(c in sym for c in p): break
+sys.stdout.write(p)' "$N"; }
+echo "generating a $N-character password for $1 (not shown); touch the Token2, then enter its PIN for signing"
+# the Token2 PIN prompt (pinentry) must open on THIS terminal, also over ssh -t
+export GPG_TTY=$(tty); export TERM=xterm-256color   # tmux-256color is unknown to the Mac pinentry
+gpgconf --list-options gpg-agent >/dev/null 2>&1 || true
+# 21/12/2026, as kh on: only the key that owns this identity blinks (kh-which, keyhole repo tools/)
+dev=$(PATH=/opt/homebrew/bin:$PATH "$HOME/src/keyhole/tools/kh-which/kh-which" --identity "$I" 2>/dev/null) ||
+	{ echo "bio key daily did not answer: plug it in again"; exit 1; }
+gen | FIDO2_TOKEN=$dev "$HOME/.local/bin/keyhole" add "$V" -i "$I" "$1" --username "$2" --password-stdin
+echo "stored $1"

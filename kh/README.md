@@ -8,9 +8,9 @@ keys, and show a popup while the key blinks. Linux (Hyprland, systemd) and macOS
 | --- | --- |
 | `lib/kh-settings.sh` | Reads the private settings from the stick (see below) |
 | `bin/kh-vault-backup` | Copies the vault to the backup host when it changed (both systems) |
-| `linux/` | `kh-up` (start or unlock the daemon with the right key), `kh-age`, `kh-popup`, `kh-repin`, `kh-secret`, `kh-ssh`, `kh.zsh` |
+| `linux/` | `kh-up` (start or unlock the daemon with the right key), `kh-age`, `kh-popup`, `kh-repin`, `kh-secret`, `kh-ssh`, `kh.zsh`, `ggs-password-to-keyhole` (one-off: ggs's Postgres password into keyhole) |
 | `linux/systemd/` | The user units: daemon, unlock on plug-in, lock on removal, vault backup |
-| `macos/` | `kh` (on, lock, off, get, show, list), `kh-stick` (plug-in watcher), `kh-stick-run.c`, `kh-secret`, `kh-ssh`, `kh-type`, `kh.zsh` |
+| `macos/` | `kh` (on, lock, off, get, show, list), `kh-stick` (plug-in watcher), `kh-stick-run.c`, `kh-secret`, `kh-ssh`, `kh-type`, `kh.zsh`, `keyhole-add-generated` (new random password straight into keyhole, never shown) |
 | `macos/launchd/` | The launch agents, with `@HOME@` for the home folder |
 | `../tools/kh-which` | Which bio key is plugged in, without a touch |
 | `../tools/kh-popup`, `../tools/kh-lockwatch` | The macOS popup and lock watcher (Swift) |
