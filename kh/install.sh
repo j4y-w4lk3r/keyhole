@@ -1,6 +1,6 @@
 #!/bin/sh
 # kh/install.sh [--dry-run] [--force] (21/12/2026): point this machine's kh commands at this repo.
-#   ~/.local/bin/<script>      -> link to kh/linux or kh/macos (kh-vault-backup: kh/bin)
+#   ~/.local/bin/<script>      -> link to kh/linux or kh/macos (kh-vault-backup, kh-root: kh/bin)
 #   ~/.config/zsh/kh.zsh       -> link to kh/<os>/kh.zsh
 #   Linux: ~/.config/systemd/user/<unit>  -> link to kh/linux/systemd (then daemon-reload)
 #   macOS: ~/Library/LaunchAgents/<plist> <- kh/macos/launchd with @HOME@ filled in (a rendered file)
@@ -27,7 +27,7 @@ link() {   # link SRC DST
 }
 
 for s in $scripts; do link "$K/$os/$s" "$HOME/.local/bin/$s"; done
-link "$K/bin/kh-vault-backup" "$HOME/.local/bin/kh-vault-backup"
+for s in kh-vault-backup kh-root; do link "$K/bin/$s" "$HOME/.local/bin/$s"; done
 link "$K/$os/kh.zsh" "$HOME/.config/zsh/kh.zsh"
 
 if [ $os = linux ]; then

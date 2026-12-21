@@ -1,0 +1,54 @@
+#!/bin/bash
+# kh-root (21/12/2026): open the vault with the ROOT bio key. Its identity file lives only on the two
+# microSD cards (J4Y-SD-DAY, J4Y-SD-BU), never on a machine. Those cards are FAT, which cannot keep
+# per-file permissions, so every file there shows mode 644 and keyhole refuses it ("identity must be
+# mode 600"). kh-root copies the identity into a private file (mode 600; Linux: RAM in /dev/shm,
+# macOS: the per-user temp folder), runs keyhole with it and wipes the copy on exit, even on failure.
+# The identity holds only the credential ID and salt: it is useless without the ROOT bio key itself.
+#   kh-root check      silent: does a plugged bio key own the ROOT identity? (no touch, prints the device)
+#   kh-root count      one ROOT touch: open the vault and print only how many names it holds
+#   kh-root list       one ROOT touch: list the names
+#   kh-root get NAME   one ROOT touch: print one secret (pipe it)
+# The vault comes from J4Y-USB-DAY, else J4Y-USB-BU. KH_VAULT=FILE uses another one.
+set -uo pipefail
+K=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+W=$K/../tools/kh-which/kh-which
+case $(uname -s) in
+Darwin) M=/Volumes; RAM=${TMPDIR:-/tmp}; export PATH=$HOME/.local/bin:/opt/homebrew/bin:$PATH ;;
+*)      M=/run/media/$USER; RAM=/dev/shm ;;
+esac
+usage() { echo "usage: kh-root check | count | list | get NAME" >&2; exit 2; }
+cmd=${1:-}; case $cmd in check|count|list) ;; get) [ -n "${2:-}" ] || usage ;; *) usage ;; esac
+
+src=
+for sd in J4Y-SD-DAY J4Y-SD-BU; do
+	f=$M/$sd/.j4y/secrets/age-identity-root.txt
+	[ -s "$f" ] && { src=$f; break; }
+done
+[ -n "$src" ] || { echo "kh-root: plug in a microSD (J4Y-SD-DAY or J4Y-SD-BU)" >&2; exit 1; }
+V=${KH_VAULT:-}
+if [ -z "$V" ]; then
+	for st in J4Y-USB-DAY J4Y-USB-BU; do [ -r "$M/$st/vault/keyhole-trial.age" ] && { V=$M/$st/vault/keyhole-trial.age; break; }; done
+fi
+[ -n "$V" ] || { echo "kh-root: plug in the J4Y-USB-DAY (or J4Y-USB-BU) stick" >&2; exit 1; }
+
+umask 077
+T=$(mktemp "$RAM/kh-root.XXXXXX") || exit 1
+wipe() { if command -v shred >/dev/null 2>&1; then shred -u "$T"; else rm -P "$T" 2>/dev/null || rm -f "$T"; fi; }
+trap wipe EXIT
+trap 'exit 130' INT TERM
+cat "$src" >"$T" || exit 1
+
+dev=$("$W" --identity "$T" 2>/dev/null)
+if [ -z "$dev" ]; then
+	echo "kh-root: no plugged bio key owns the ROOT identity: plug in the ROOT bio key" >&2; exit 1
+fi
+echo "kh-root: ROOT bio key at $dev (${src#"$M"/})" >&2
+[ "$cmd" = check ] && exit 0
+echo "kh-root: touch the ROOT bio key when it blinks" >&2
+export FIDO2_TOKEN=$dev
+case $cmd in
+count) n=$(keyhole list "$V" -i "$T" | grep -c .); echo "$n"; [ "$n" -gt 0 ] ;;
+list)  keyhole list "$V" -i "$T" ;;
+get)   keyhole get "$V" -i "$T" "$2" ;;
+esac
