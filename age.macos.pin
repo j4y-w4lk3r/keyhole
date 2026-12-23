@@ -1,3 +1,3 @@
 # macOS (Apple Silicon, Homebrew). Update on purpose after a Homebrew upgrade, then rebuild.
-/opt/homebrew/Cellar/age/1.3.2/bin/age
-f6711ff95c3f67ed5d3db2ee010bc086a7f943dc2a7b01dd2361d125069f5e28
+/opt/homebrew/Cellar/age/1.4.0/bin/age
+5d6d8352ac099408bb569c31b7e552d8e4075d9687064b60b68c61f2d1533032
